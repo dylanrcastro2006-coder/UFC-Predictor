@@ -8,6 +8,7 @@ from datetime import timedelta
 import pandas as pd
 import streamlit as st
 import nfl
+import odds
 import ufc_predictor as ufc
 
 # Unofficial ESPN feed: free, no key, but it could change without notice
@@ -112,6 +113,21 @@ def profile(name):
     }
 
 
+def rate(a, b, p):
+    if not odds.api_key():
+        return st.caption("Add an odds API key to see bet ratings.")
+    try:
+        market = odds.fight_odds(a, b)
+    except Exception:
+        return st.caption("Odds are unavailable right now.")
+    if not market:
+        return st.caption("No odds posted for this matchup.")
+    experienced = min(state[a]["fights"], state[b]["fights"]) >= 3
+    for name, model_p, market_p in zip((a, b), (p, 1 - p), market):
+        label, why = odds.rate_fighter(model_p, market_p, experienced)
+        odds.pill(label, f"**{name}**: odds {market_p:.0%}, model {model_p:.0%}; {why}")
+
+
 def show_fight(a, b):
     """a and b are names from the stats data, or None for a newcomer."""
     if a and b:
@@ -126,8 +142,12 @@ def show_fight(a, b):
             st.markdown("**Prediction: toss-up**")
         else:
             st.markdown(f"**Predicted winner: {a if p > 0.5 else b}**")
+        rate(a, b, p)
     else:
         st.caption("No prediction: a fighter has no UFC history in the data.")
+        for n in (a, b):
+            if n:
+                odds.pill("Stay away", f"{n}: opponent has no UFC data")
     cols = {n: profile(n) for n in (a, b) if n}
     if cols:
         st.table(pd.DataFrame(cols))
@@ -136,12 +156,15 @@ def show_fight(a, b):
         st.dataframe(pd.DataFrame(history().get(name, [])), hide_index=True)
 
 
-st.set_page_config(page_title="Fight & Fantasy Lab", page_icon="📊", layout="wide")
+st.set_page_config(page_title="The Prediction Lab", page_icon="📊", layout="wide")
 st.markdown("""<style>
-[data-testid="stMetric"] {border:1px solid #8884; border-radius:12px; padding:12px 16px}
+.block-container {max-width:1000px}
+[data-testid="stMetric"], [data-testid="stExpander"] details {border:1px solid #8883;
+  border-radius:16px; padding:12px 16px; box-shadow:0 2px 8px #0000000d}
+h1 {letter-spacing:-1px}
 .stTabs [data-baseweb="tab"] {font-weight:600}
 </style>""", unsafe_allow_html=True)
-st.title("Fight & Fantasy Lab")
+st.title("The Prediction Lab")
 model, state, bio, latest, extra, lookup = load()
 st.caption(f"Fight data through {latest:%b %d, %Y}. Estimates only, not betting advice.")
 upcoming, compare, fighters, players = st.tabs(

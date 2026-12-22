@@ -7,6 +7,7 @@ from datetime import timedelta
 
 import pandas as pd
 import streamlit as st
+import nfl
 import ufc_predictor as ufc
 
 # Unofficial ESPN feed: free, no key, but it could change without notice
@@ -121,7 +122,8 @@ def show_fight(a, b):
 st.title("UFC Fight Predictor")
 model, state, bio, latest, extra, lookup = load()
 st.caption(f"Fight data through {latest:%b %d, %Y}. Estimates only, not betting advice.")
-upcoming, compare = st.tabs(["Upcoming fights", "Compare any two"])
+upcoming, compare, fighters, players = st.tabs(
+    ["Upcoming fights", "Compare any two", "Fighter stats", "NFL players"])
 
 with upcoming:
     try:
@@ -149,3 +151,24 @@ with compare:
     b = st.selectbox("Fighter two", names, index=None)
     if a and b and a != b:
         show_fight(a, b)
+
+with fighters:
+    name = st.selectbox("Search for a fighter", sorted(state), index=None)
+    if name:
+        record = pd.DataFrame(history().get(name, []))
+        if not record.empty:
+            count = record["Result"].value_counts()
+            st.subheader(f"UFC record: {count.get('Win', 0)}-{count.get('Loss', 0)}-{count.get('Draw', 0)}")
+        b = bio.get(name, {})
+        if pd.notna(b.get("dob")):
+            st.write(f"Age: {(pd.Timestamp.today() - b['dob']).days // 365}")
+        if pd.notna(b.get("reach")):
+            st.write(f"Reach: {b['reach']:.0f} in")
+        st.table(pd.DataFrame({name: profile(name)}))
+        st.dataframe(record, hide_index=True)
+
+with players:
+    try:
+        nfl.render()
+    except Exception as error:
+        st.error(f"Couldn't load NFL data: {error}")

@@ -9,6 +9,62 @@ STATS = {"passing_yards": "Pass yds", "passing_tds": "Pass TD",
 COLUMNS = ["player_id", "player_display_name", "position", "season", "week",
            "season_type", "team", "opponent_team", "fantasy_points",
            "fantasy_points_ppr", *STATS]
+COLORS = {"Good": "#1e7d32", "Average": "#795548", "Tough": "#c62828"}
+
+
+def badge(verdict):
+    st.markdown(f"<div style='background:{COLORS[verdict]};color:white;padding:14px 18px;"
+                f"border-radius:12px;font-size:1.3rem;font-weight:700;margin-bottom:12px'>"
+                f"{verdict} matchup</div>", unsafe_allow_html=True)
+
+
+def explain(rows, player, game, team, opponent, position, scoring, allowed, verdict):
+    season = season_now()
+    played = player[(player["season"] == season) & (player["season_type"] == "REG")]
+    if played.empty:
+        return st.info("No regular season games this season, so no projection.")
+    average = played[scoring].mean()
+    recent = played[scoring].tail(4).mean()
+    base = 0.6 * average + 0.4 * recent
+    # half weight on the opponent, because defense numbers are noisy
+    defense = 1 + 0.5 * (allowed[opponent] / allowed.mean() - 1)
+    projection = base * defense
+
+    spread, total = game["spread_line"], game["total_line"]
+    implied = None
+    if pd.notna(spread) and pd.notna(total):  # positive spread = home favored
+        implied = total / 2 + (spread if game["home_team"] == team else -spread) / 2
+        projection *= 1 + 0.25 * (implied / (total / 2) - 1)
+
+    spread_of_scores = played[scoring].std()
+    left, middle, right = st.columns(3)
+    left.metric("Projected fantasy points", f"{projection:.1f}", f"{projection - average:+.1f} vs. average")
+    middle.metric("Season average", f"{average:.1f}")
+    right.metric("Last 4 games", f"{recent:.1f}")
+    if pd.notna(spread_of_scores):
+        st.caption(f"Typical swing: about {spread_of_scores:.1f} points either way.")
+
+    st.markdown("#### Why")
+    gap = allowed[opponent] / allowed.mean() - 1
+    reasons = [f"**Defense ({verdict.lower()}):** {opponent} allows {abs(gap):.0%} "
+               f"{'more' if gap > 0 else 'fewer'} points to {position}s than average."]
+
+    keys = {"QB": ["passing_yards", "passing_tds", "rushing_yards"],
+            "RB": ["rushing_yards", "rushing_tds", "receptions", "receiving_yards"]
+            }.get(position, ["receptions", "receiving_yards", "receiving_tds"])
+    by_game = rows.groupby(["opponent_team", "week"])[keys].sum().groupby("opponent_team").mean()
+    for k in keys:
+        reasons.append(f"**{STATS[k]} allowed per game:** {by_game.at[opponent, k]:.1f} "
+                       f"(league {by_game[k].mean():.1f})")
+
+    trend = "up" if recent > average + 1 else "down" if recent < average - 1 else "steady"
+    reasons.append(f"**Form:** trending {trend} over the last 4 games played.")
+    if implied is not None:
+        reasons.append(f"**Betting lines:** they imply about {implied:.0f} points for {team} "
+                       f"in a game totaling {total}.")
+    reasons.append(f"**Venue:** {'home' if game['home_team'] == team else 'away'} game "
+                   "(shown for context, not in the projection).")
+    st.markdown("\n".join(f"- {r}" for r in reasons))
 
 
 def season_now():
@@ -52,11 +108,12 @@ def matchup(data, games, player, scoring):
         return st.info("Not enough data on this opponent.")
     rank = allowed.index.get_loc(opponent) + 1
     verdict = "Good" if rank <= 10 else "Tough" if rank > len(allowed) - 10 else "Average"
-    st.metric("Fantasy matchup", verdict)
+    badge(verdict)
     st.write(f"{opponent} allows **{allowed[opponent]:.1f}** fantasy points per game to "
              f"{position}s (league average {allowed.mean():.1f}). "
              f"Rank {rank} of {len(allowed)}, where 1 is the easiest matchup.")
-    st.caption("All players at the position combined. Injuries and weather are not included.")
+    explain(rows, player, game, team, opponent, position, scoring, allowed, verdict)
+    st.caption("A simple estimate. Injuries, weather and depth chart changes are not included.")
 
 
 def render():

@@ -1,32 +1,151 @@
+import json
+import re
+import unicodedata
+import urllib.request
+from collections import defaultdict
+from datetime import timedelta
+
 import pandas as pd
 import streamlit as st
 import ufc_predictor as ufc
+
+# Unofficial ESPN feed: free, no key, but it could change without notice
+SCHEDULE = "https://site.api.espn.com/apis/site/v2/sports/mma/ufc/scoreboard?dates={}-{}"
+
+
+def key(name):  # match spellings: accents, dots, hyphens, capitals
+    plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z]", "", plain.lower())
 
 
 @st.cache_resource(ttl=86400, show_spinner="Loading fights and training the model...")
 def load():
     X, y, dates, state, bio = ufc.build()
-    return ufc.train(X, y), state, bio, dates.max()
+    extra = defaultdict(lambda: dict(sub_att=0.0, leg=0.0, sub_wins=0))
+    for r in ufc.load("ufc_fight_stats").to_dict("records"):
+        if pd.notna(r["FIGHTER"]):
+            e = extra[r["FIGHTER"]]
+            e["sub_att"] += float(r["SUB.ATT"]) if pd.notna(r["SUB.ATT"]) else 0
+            e["leg"] += ufc.landed(r["LEG"])
+    for r in ufc.load("ufc_fight_results").to_dict("records"):
+        names = [n.strip() for n in r["BOUT"].split(" vs. ")]
+        if "Submission" in str(r["METHOD"]) and r["OUTCOME"] in ("W/L", "L/W"):
+            extra[names[0 if r["OUTCOME"] == "W/L" else 1]]["sub_wins"] += 1
+    lookup = {key(n): n for n in state}
+    return ufc.train(X, y), state, bio, dates.max(), dict(extra), lookup
 
 
-st.title("UFC Fight Predictor")
-model, state, bio, latest = load()
-st.caption(f"Fight data through {latest:%b %d, %Y}. Estimates only, not betting advice.")
+@st.cache_data(ttl=3600, show_spinner="Getting the schedule...")
+def schedule():
+    today = pd.Timestamp.now(tz="America/Chicago")
+    url = SCHEDULE.format(f"{today:%Y%m%d}", f"{today + timedelta(days=60):%Y%m%d}")
+    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return json.load(response).get("events", [])
 
-names = sorted(state)
-left, right = st.columns(2)
-a = left.selectbox("Fighter one", names, index=None)
-b = right.selectbox("Fighter two", names, index=None)
 
-if a and b:
-    if a == b:
-        st.warning("Pick two different fighters.")
-    else:
+@st.cache_data(ttl=86400)
+def history():
+    events = ufc.load("ufc_event_details")
+    events["DATE"] = pd.to_datetime(events["DATE"])
+    fights = ufc.load("ufc_fight_results").merge(events[["EVENT", "DATE"]], on="EVENT")
+    past = defaultdict(list)
+    for r in fights.sort_values("DATE", ascending=False).to_dict("records"):
+        names = [n.strip() for n in r["BOUT"].split(" vs. ")]
+        if len(names) != 2:
+            continue
+        for name, opponent, result in zip(names, names[::-1], str(r["OUTCOME"]).split("/")):
+            past[name].append({
+                "Date": f"{r['DATE']:%b %Y}",
+                "Result": {"W": "Win", "L": "Loss", "D": "Draw"}.get(result, "No contest"),
+                "Opponent": opponent, "Method": r["METHOD"], "Round": str(r["ROUND"])})
+    return dict(past)
+
+
+def style(s, e):
+    """A rough guess from UFC numbers, not a record of the fighter's training."""
+    if s["fights"] < 3 or s["secs"] == 0:
+        return "Not enough data"
+    mins = s["secs"] / 60
+    tags = []
+    if s["td"] / mins * 15 >= 2 and s["ctrl"] / s["secs"] >= 0.25:
+        tags.append("Wrestler")
+    if e["sub_att"] / mins * 15 >= 1 or e["sub_wins"] / s["fights"] >= 0.3:
+        tags.append("BJJ / submissions")
+    if s["sig"] and e["leg"] / s["sig"] >= 0.18:
+        tags.append("Kickboxer")
+    elif s["sig"] / mins >= 4 or s["kd"] / mins * 15 >= 0.6:
+        tags.append("Striker / boxer")
+    return ", ".join(tags) or "All-rounder"
+
+
+def profile(name):
+    s = state[name]
+    e = extra.get(name, dict(sub_att=0, leg=0, sub_wins=0))
+    n = max(s["fights"], 1)
+    ctrl = int(s["ctrl"] / n)
+    return {
+        "Elo": f"{s['elo']:.0f}",
+        "UFC fights": str(s["fights"]),
+        "Sig. strikes per minute": f"{s['sig'] / max(s['secs'] / 60, 1):.1f}",
+        "Sig. strikes per fight": f"{s['sig'] / n:.0f}",
+        "Control time per fight": f"{ctrl // 60}:{ctrl % 60:02d}",
+        "Style (estimate)": style(s, e),
+    }
+
+
+def show_fight(a, b):
+    """a and b are names from the stats data, or None for a newcomer."""
+    if a and b:
         today = pd.Timestamp.today()
         x = ufc.diff(ufc.snapshot(a, state[a], bio, today),
                      ufc.snapshot(b, state[b], bio, today))
         p = model.predict_proba([x])[0, 1]
+        left, right = st.columns(2)
         left.metric(a, f"{p:.0%}")
         right.metric(b, f"{1 - p:.0%}")
-        if min(state[a]["fights"], state[b]["fights"]) < 3:
-            st.info("A fighter has under 3 UFC bouts, so treat this as a rough guess.")
+        if round(p * 100) == 50:
+            st.markdown("**Prediction: toss-up**")
+        else:
+            st.markdown(f"**Predicted winner: {a if p > 0.5 else b}**")
+    else:
+        st.caption("No prediction: a fighter has no UFC history in the data.")
+    cols = {n: profile(n) for n in (a, b) if n}
+    if cols:
+        st.table(pd.DataFrame(cols))
+    for name in cols:
+        st.markdown(f"**{name}: past UFC fights**")
+        st.dataframe(pd.DataFrame(history().get(name, [])), hide_index=True)
+
+
+st.title("UFC Fight Predictor")
+model, state, bio, latest, extra, lookup = load()
+st.caption(f"Fight data through {latest:%b %d, %Y}. Estimates only, not betting advice.")
+upcoming, compare = st.tabs(["Upcoming fights", "Compare any two"])
+
+with upcoming:
+    try:
+        events = [ev for ev in schedule()
+                  if any(c["status"]["type"]["state"] == "pre" for c in ev["competitions"])]
+        if not events:
+            st.info("No upcoming events listed in the next 60 days.")
+        else:
+            event = st.selectbox("Event", events, format_func=lambda ev: ev["name"])
+            when = pd.Timestamp(event["date"]).tz_convert("America/Chicago")
+            st.caption(f"{when:%A, %B %d}")
+            for fight in reversed(event["competitions"]):  # main event first
+                if fight["status"]["type"]["state"] != "pre":
+                    continue
+                names = [c["athlete"]["displayName"] for c in fight["competitors"]]
+                weight = fight.get("type", {}).get("abbreviation", "")
+                with st.expander(f"{names[0]} vs. {names[1]}  {weight}"):
+                    show_fight(*(lookup.get(key(n)) for n in names))
+    except Exception as error:
+        st.error(f"Couldn't read the schedule: {error}")
+
+with compare:
+    names = sorted(state)
+    a = st.selectbox("Fighter one", names, index=None)
+    b = st.selectbox("Fighter two", names, index=None)
+    if a and b and a != b:
+        show_fight(a, b)

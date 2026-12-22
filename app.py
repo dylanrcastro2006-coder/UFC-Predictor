@@ -63,6 +63,22 @@ def history():
     return dict(past)
 
 
+@st.cache_data(ttl=86400)
+def weights():  # weight class of each fighter's most recent bout
+    events = ufc.load("ufc_event_details")
+    events["DATE"] = pd.to_datetime(events["DATE"])
+    fights = ufc.load("ufc_fight_results").merge(events[["EVENT", "DATE"]], on="EVENT")
+    found = {}
+    for r in fights.sort_values("DATE").to_dict("records"):
+        match = re.search(r"(Women's )?(Strawweight|Flyweight|Bantamweight|Featherweight|"
+                          r"Lightweight|Welterweight|Middleweight|Light Heavyweight|"
+                          r"Heavyweight|Catch ?Weight)", str(r["WEIGHTCLASS"]))
+        if match:
+            for n in r["BOUT"].split(" vs. "):
+                found[n.strip()] = match.group(0)
+    return found
+
+
 def style(s, e):
     """A rough guess from UFC numbers, not a record of the fighter's training."""
     if s["fights"] < 3 or s["secs"] == 0:
@@ -86,6 +102,7 @@ def profile(name):
     n = max(s["fights"], 1)
     ctrl = int(s["ctrl"] / n)
     return {
+        "Weight class": weights().get(name, "Unknown"),
         "Elo": f"{s['elo']:.0f}",
         "UFC fights": str(s["fights"]),
         "Sig. strikes per minute": f"{s['sig'] / max(s['secs'] / 60, 1):.1f}",
@@ -119,7 +136,12 @@ def show_fight(a, b):
         st.dataframe(pd.DataFrame(history().get(name, [])), hide_index=True)
 
 
-st.title("UFC Fight Predictor")
+st.set_page_config(page_title="Fight & Fantasy Lab", page_icon="📊", layout="wide")
+st.markdown("""<style>
+[data-testid="stMetric"] {border:1px solid #8884; border-radius:12px; padding:12px 16px}
+.stTabs [data-baseweb="tab"] {font-weight:600}
+</style>""", unsafe_allow_html=True)
+st.title("Fight & Fantasy Lab")
 model, state, bio, latest, extra, lookup = load()
 st.caption(f"Fight data through {latest:%b %d, %Y}. Estimates only, not betting advice.")
 upcoming, compare, fighters, players = st.tabs(

@@ -7,6 +7,7 @@ from datetime import timedelta
 
 import pandas as pd
 import streamlit as st
+import bets
 import nfl
 import odds
 import ufc_predictor as ufc
@@ -118,8 +119,8 @@ def rate(a, b, p):
         return st.caption("Add an odds API key to see bet ratings.")
     try:
         market = odds.fight_odds(a, b)
-    except Exception:
-        return st.caption("Odds are unavailable right now.")
+    except Exception as error:
+        return st.caption(f"Odds are unavailable: {error}")
     if not market:
         return st.caption("No odds posted for this matchup.")
     experienced = min(state[a]["fights"], state[b]["fights"]) >= 3
@@ -128,7 +129,7 @@ def rate(a, b, p):
         odds.pill(label, f"**{name}**: odds {market_p:.0%}, model {model_p:.0%}; {why}")
 
 
-def show_fight(a, b):
+def show_fight(a, b, tab="u"):
     """a and b are names from the stats data, or None for a newcomer."""
     if a and b:
         today = pd.Timestamp.today()
@@ -143,6 +144,7 @@ def show_fight(a, b):
         else:
             st.markdown(f"**Predicted winner: {a if p > 0.5 else b}**")
         rate(a, b, p)
+        bets.ufc_bets(a, b, p, tab)
     else:
         st.caption("No prediction: a fighter has no UFC history in the data.")
         for n in (a, b):
@@ -157,14 +159,7 @@ def show_fight(a, b):
 
 
 st.set_page_config(page_title="The Prediction Lab", page_icon="📊", layout="wide")
-st.markdown("""<style>
-.block-container {max-width:1000px}
-[data-testid="stMetric"], [data-testid="stExpander"] details {border:1px solid #8883;
-  border-radius:16px; padding:12px 16px; box-shadow:0 2px 8px #0000000d}
-h1 {letter-spacing:-1px}
-.stTabs [data-baseweb="tab"] {font-weight:600}
-</style>""", unsafe_allow_html=True)
-st.title("The Prediction Lab")
+bets.theme()
 model, state, bio, latest, extra, lookup = load()
 st.caption(f"Fight data through {latest:%b %d, %Y}. Estimates only, not betting advice.")
 upcoming, compare, fighters, players = st.tabs(
@@ -195,7 +190,7 @@ with compare:
     a = st.selectbox("Fighter one", names, index=None)
     b = st.selectbox("Fighter two", names, index=None)
     if a and b and a != b:
-        show_fight(a, b)
+        show_fight(a, b, "c")
 
 with fighters:
     name = st.selectbox("Search for a fighter", sorted(state), index=None)

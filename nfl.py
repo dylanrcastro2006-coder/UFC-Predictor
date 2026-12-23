@@ -2,7 +2,7 @@
 import pandas as pd
 import streamlit as st
 
-import odds
+import bets
 
 BASE = "https://github.com/nflverse/nflverse-data/releases/download/"
 STATS = {"passing_yards": "Pass yds", "passing_tds": "Pass TD",
@@ -118,39 +118,6 @@ def matchup(data, games, player, scoring):
     st.caption("A simple estimate. Injuries, weather and depth chart changes are not included.")
 
 
-PROPS = {"QB": ["passing_yards", "rushing_yards"],
-         "RB": ["rushing_yards", "receiving_yards"],
-         "WR": ["receiving_yards", "receptions"],
-         "TE": ["receiving_yards", "receptions"]}
-MARKETS = {"passing_yards": "player_pass_yds", "rushing_yards": "player_rush_yds",
-           "receiving_yards": "player_reception_yds", "receptions": "player_receptions"}
-
-
-def bets(player):
-    last = player.iloc[-1]
-    stats = PROPS.get(last["position"])
-    if not stats or last["season"] != season_now():
-        return
-    st.markdown("#### Bet ratings")
-    if not odds.api_key():
-        return st.caption("Add an odds API key to see bet ratings.")
-    # button so free credits are only spent when asked
-    if not st.button("Check betting lines", key="props"):
-        return
-    try:
-        lines = odds.player_props(last["team"], last["player_display_name"],
-                                  [MARKETS[s] for s in stats])
-    except Exception:
-        return st.caption("Odds are unavailable right now.")
-    if not lines:
-        return st.caption("No lines posted for this player yet.")
-    for stat in stats:
-        if MARKETS[stat] in lines:
-            label, note = odds.rate_prop(player[stat], lines[MARKETS[stat]])
-            odds.pill(label, f"**{STATS[stat]}** {note}")
-    st.caption("Past hit rates don't include the price or injuries. No bet is safe.")
-
-
 def render():
     data, games = load()
     # one entry per player id, so people who share a name stay separate
@@ -179,4 +146,4 @@ def render():
     st.caption(f"Regular season, 1999 onward. Career games: {len(regular)}")
     st.dataframe(table.round(1))
     matchup(data, games, player, scoring)
-    bets(player)
+    bets.nfl_bets(player, season_now())

@@ -8,6 +8,7 @@ from datetime import timedelta
 import pandas as pd
 import streamlit as st
 import bets
+import nba
 import nfl
 import odds
 import ufc_predictor as ufc
@@ -160,10 +161,28 @@ def show_fight(a, b, tab="u"):
 
 st.set_page_config(page_title="The Prediction Lab", page_icon="📊", layout="wide")
 bets.theme()
+brand, search_box = st.columns([1, 2], vertical_alignment="center")
+brand.markdown("<div class='brand'>The Prediction Lab</div>", unsafe_allow_html=True)
 model, state, bio, latest, extra, lookup = load()
 st.caption(f"Fight data through {latest:%b %d, %Y}. Estimates only, not betting advice.")
-upcoming, compare, fighters, players = st.tabs(
-    ["Upcoming fights", "Compare any two", "Fighter stats", "NFL players"])
+try:
+    data = nfl.load()[0].drop_duplicates("player_id", keep="last").dropna(subset=["player_display_name"])
+    people = {f"{r.player_display_name} · NFL {r.position} {r.team}": r.player_id for r in data.itertuples()}
+except Exception:
+    people = {}
+found = search_box.selectbox("Search", [f"{n} · UFC" for n in sorted(state)] + sorted(people),
+                             index=None, placeholder="Search fighters and NFL players",
+                             label_visibility="collapsed")
+upcoming, compare, fighters, players, hoops = st.tabs(
+    ["Upcoming fights", "Compare any two", "Fighter stats", "NFL players", "NBA"])
+
+if found:
+    with st.container(border=True):
+        if found in people:
+            nfl.render(people[found], "s")
+        else:
+            st.table(pd.DataFrame({found[:-6]: profile(found[:-6])}))
+            st.dataframe(pd.DataFrame(history().get(found[:-6], [])), hide_index=True)
 
 with upcoming:
     try:
@@ -212,3 +231,9 @@ with players:
         nfl.render()
     except Exception as error:
         st.error(f"Couldn't load NFL data: {error}")
+
+with hoops:
+    try:
+        nba.render()
+    except Exception as error:
+        st.error(f"Couldn't load NBA data: {error}")

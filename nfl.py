@@ -79,7 +79,10 @@ def load():
     frames = []
     for year in range(1999, season_now() + 1):
         url = f"{BASE}stats_player/stats_player_week_{year}.csv"
-        frames.append(pd.read_csv(url, usecols=COLUMNS))
+        frame = pd.read_csv(url, usecols=COLUMNS)
+        numbers = frame.select_dtypes("float64").columns
+        frame[numbers] = frame[numbers].astype("float32")  # half the memory
+        frames.append(frame)
     games = pd.read_csv(BASE + "schedules/games.csv")
     return pd.concat(frames, ignore_index=True), games
 

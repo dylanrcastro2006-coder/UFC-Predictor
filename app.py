@@ -8,9 +8,11 @@ from datetime import timedelta
 import pandas as pd
 import streamlit as st
 import bets
+import locks
 import nba
 import nfl
 import odds
+import tennis
 import ufc_predictor as ufc
 
 # Unofficial ESPN feed: free, no key, but it could change without notice
@@ -173,8 +175,33 @@ except Exception:
 found = search_box.selectbox("Search", [f"{n} · UFC" for n in sorted(state)] + sorted(people),
                              index=None, placeholder="Search fighters and NFL players",
                              label_visibility="collapsed")
-upcoming, compare, fighters, players, hoops = st.tabs(
-    ["Upcoming fights", "Compare any two", "Fighter stats", "NFL players", "NBA"])
+def ufc_picks():
+    now, out = pd.Timestamp.now(tz="UTC"), []
+    for event in schedule():
+        if not now < pd.Timestamp(event["date"]) < now + timedelta(days=7):
+            continue
+        for fight in event["competitions"]:
+            a, b = (lookup.get(key(c["athlete"]["displayName"])) for c in fight["competitors"])
+            if not (a and b) or min(state[a]["fights"], state[b]["fights"]) < 3:
+                continue
+            x = ufc.diff(ufc.snapshot(a, state[a], bio, pd.Timestamp.today()),
+                         ufc.snapshot(b, state[b], bio, pd.Timestamp.today()))
+            market = None
+            if odds.api_key():
+                try:
+                    market = (odds.fight_odds(a, b) or [None])[0]
+                except Exception:
+                    pass
+            out.append(locks.pick((a, b), f"{event['name']}: {a} vs. {b}",
+                                  model.predict_proba([x])[0, 1], market))
+    return out
+
+
+best, upcoming, compare, fighters, players, hoops, courts = st.tabs(
+    ["Locks of the Week", "Upcoming fights", "Compare any two", "Fighter stats",
+     "NFL players", "NBA", "Tennis"])
+with best:
+    locks.render(ufc_picks)
 
 if found:
     with st.container(border=True):
@@ -237,3 +264,10 @@ with hoops:
         nba.render()
     except Exception as error:
         st.error(f"Couldn't load NBA data: {error}")
+
+with courts:
+    try:
+        tennis.render()
+    except Exception as error:
+        st.error(f"Couldn't load tennis data: {error}")
+

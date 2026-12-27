@@ -277,4 +277,3 @@ with parlays:
         lays.render()
     except Exception as error:
         st.error(f"Couldn't build lays: {error}")
-

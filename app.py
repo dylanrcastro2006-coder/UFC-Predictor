@@ -8,6 +8,7 @@ from datetime import timedelta
 import pandas as pd
 import streamlit as st
 import bets
+import lays
 import locks
 import nba
 import nfl
@@ -197,9 +198,9 @@ def ufc_picks():
     return out
 
 
-best, upcoming, compare, fighters, players, hoops, courts = st.tabs(
+best, upcoming, compare, fighters, players, hoops, courts, parlays = st.tabs(
     ["Locks of the Week", "Upcoming fights", "Compare any two", "Fighter stats",
-     "NFL players", "NBA", "Tennis"])
+     "NFL players", "NBA", "Tennis", "Safe Lays"])
 with best:
     locks.render(ufc_picks)
 
@@ -270,4 +271,10 @@ with courts:
         tennis.render()
     except Exception as error:
         st.error(f"Couldn't load tennis data: {error}")
+
+with parlays:
+    try:
+        lays.render()
+    except Exception as error:
+        st.error(f"Couldn't build lays: {error}")
 

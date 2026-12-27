@@ -4,6 +4,7 @@ import streamlit as st
 
 import bets
 import nba
+import nfl
 import odds
 import tennis
 
@@ -77,6 +78,80 @@ def tennis_picks():
     return out
 
 
+PROPS = {"player_pass_yds": ("passing_yards", "passing yards"),
+         "player_rush_yds": ("rushing_yards", "rushing yards"),
+         "player_reception_yds": ("receiving_yards", "receiving yards"),
+         "player_receptions": ("receptions", "receptions")}
+
+
+def card(title, chance, detail):
+    st.markdown(f"<div style='border-left:4px solid {bets.GREEN};padding:4px 12px;margin:10px 0'>"
+                f"<b>{title}</b> <span style='color:{bets.GREEN};font-size:1.4rem;float:right'>"
+                f"{chance:.0%}</span><br><span style='color:#9aa4af'>{detail}</span></div>",
+                unsafe_allow_html=True)
+
+
+def prop_picks(events):
+    data = nfl.load()[0]
+    data = data[data["season"] >= nfl.season_now() - 1]
+    data = data[data["season_type"] == "REG"].sort_values(["season", "week"])
+    logs = {}
+    for _, games in data.groupby("player_id"):
+        last = games.iloc[-1]
+        if last["season"] == nfl.season_now():
+            logs[(odds.key(last["player_display_name"]), last["team"])] = games.tail(10)
+    out = []
+    for e in events:
+        teams = [t for t, nick in odds.TEAMS.items()
+                 if e["home_team"].endswith(nick) or e["away_team"].endswith(nick)]
+        result = odds.get(f"americanfootball_nfl/events/{e['id']}/odds", regions="us",
+                          markets=",".join(PROPS), oddsFormat="american")
+        lines = {}
+        for book in result.get("bookmakers", []):
+            for market in book["markets"]:
+                for o in market["outcomes"]:
+                    if o["name"] == "Over":
+                        lines.setdefault((o["description"], market["key"]), []).append(o["point"])
+        for (name, market), points in lines.items():
+            games = next((logs[(odds.key(name), t)] for t in teams if (odds.key(name), t) in logs), None)
+            if games is None or len(games) < 6:
+                continue
+            line = sorted(points)[len(points) // 2]
+            column, label = PROPS[market]
+            over, under = int((games[column] > line).sum()), int((games[column] < line).sum())
+            side, hits = ("Over", over) if over >= under else ("Under", under)
+            chance = (hits + 1) / (len(games) + 2)  # keeps small samples away from 100%
+            if chance >= 0.65:
+                out.append((chance, f"{name}: {side} {line:g} {label}",
+                            f"{e['away_team']} at {e['home_team']} · hit in {hits} of last {len(games)}"))
+    return sorted(out, reverse=True)[:10]
+
+
+def props_section():
+    st.markdown("### NFL player props")
+    if not odds.api_key():
+        return st.caption("Add an odds API key to see player prop picks.")
+    try:
+        now = pd.Timestamp.now(tz="UTC")
+        events = sorted((e for e in odds.get("americanfootball_nfl/events")
+                         if now < pd.Timestamp(e["commence_time"]) < now + pd.Timedelta(days=7)),
+                        key=lambda e: e["commence_time"])
+        if not events:
+            return st.caption("No NFL games listed in the next 7 days.")
+        chosen = st.multiselect("Games to scan (each uses up to 4 odds credits)", events, max_selections=6,
+                                format_func=lambda e: f"{e['away_team']} at {e['home_team']}")
+        if not chosen:
+            return st.caption("Choose a game to see its strongest props.")
+        picks = prop_picks(chosen)
+        if not picks:
+            return st.caption("No prop reaches 65%, or lines aren't posted yet.")
+        for chance, title, detail in picks:
+            card(title, chance, detail)
+        st.caption("Based on recent games only. Prices, injuries and matchups are not included.")
+    except Exception as error:
+        st.caption(f"Couldn't load player props: {error}")
+
+
 def render(ufc_picks):
     st.subheader("Safest picks, next 7 days")
     st.caption("These are the strongest favorites, not guarantees. Any of them can lose, "
@@ -98,3 +173,4 @@ def render(ufc_picks):
                             f"<b>{p['team']}</b> <span style='color:{bets.GREEN};font-size:1.4rem;float:right'>"
                             f"{p['chance']:.0%}</span><br><span style='color:#9aa4af'>{p['game']} · "
                             f"{p['source']}</span></div>", unsafe_allow_html=True)
+    props_section()

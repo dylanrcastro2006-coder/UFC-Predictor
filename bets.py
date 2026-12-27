@@ -4,6 +4,7 @@ from collections import defaultdict
 import pandas as pd
 import streamlit as st
 
+import health
 import odds
 import ufc_predictor as ufc
 
@@ -85,13 +86,13 @@ def theme():
 </style>""", unsafe_allow_html=True)
 
 
-def show(label, results):
+def show(label, results, status=None):
     """results: True/False for each past game where this bet would have won."""
     n = len(results)
     if n < 4:
         return st.info("Not enough past games to rate this bet.")
     # +1 and +2 stop small samples from showing 0% or 100% risk
-    risk = (n - sum(results) + 1) / (n + 2)
+    risk = 1 - health.adjust(1 - (n - sum(results) + 1) / (n + 2), status)
     word, color = (("Low risk", GREEN) if risk < 0.30 else ("Moderate risk", WHITE)
                    if risk < 0.45 else ("High risk", RED) if risk < 0.60 else ("Very high risk", RED))
     st.markdown(f"<div style='background:#14181d;border:1px solid {color};border-radius:16px;"
@@ -124,7 +125,14 @@ def nfl_bets(player, season, tab="t"):
     pid = str(last["player_id"])
     stat = st.selectbox("Bet type", choices, key=tab + pid + "stat")
     key = tab + pid + stat
-    rows = player[(player["season_type"] == "REG") & (player["season"] >= season - 1)].tail(16)
+    recent = player[(player["season_type"] == "REG") & (player["season"] >= season - 1)]
+    if recent.empty:
+        return
+    info = health.check(recent, season)
+    health.show(info)
+    if info["status"] in ("Out", "Doubtful"):
+        return st.info("No rating while he is unlikely to play.")
+    rows = info["healthy"].tail(16)
     if rows.empty:
         return
     if stat in TD or stat.startswith("Longest"):
@@ -142,7 +150,7 @@ def nfl_bets(player, season, tab="t"):
 
     if stat in TD:
         hits = [g in (scored if stat == "Anytime TD" else first) for g in games]
-        risk = show(f"{stat}: yes", hits)
+        risk = show(f"{stat}: yes", hits, info["status"])
         price = book.get("Yes", (None, None))[1]
     else:
         if stat.startswith("Longest"):
@@ -155,7 +163,7 @@ def nfl_bets(player, season, tab="t"):
                              "Rushing attempts") else 5
         point = book.get("Over", book.get("Under", (None, None)))[0]
         side, line, wins = over_under(values.fillna(0), half(point or values.median(), step), step, key)
-        risk = show(f"{side} {line:g} {stat.lower()}", wins)
+        risk = show(f"{side} {line:g} {stat.lower()}", wins, info["status"])
         price = book[side][1] if side in book and book[side][0] == line else None
     if risk is not None:
         compare(risk, key + str(price), price)

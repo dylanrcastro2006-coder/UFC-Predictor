@@ -3,6 +3,7 @@ import pandas as pd
 import streamlit as st
 
 import bets
+import health
 import nba
 import nfl
 import odds
@@ -99,7 +100,7 @@ def prop_picks(events):
     for _, games in data.groupby("player_id"):
         last = games.iloc[-1]
         if last["season"] == nfl.season_now():
-            logs[(odds.key(last["player_display_name"]), last["team"])] = games.tail(10)
+            logs[(odds.key(last["player_display_name"]), last["team"])] = games
     out = []
     for e in events:
         teams = [t for t, nick in odds.TEAMS.items()
@@ -114,16 +115,23 @@ def prop_picks(events):
                         lines.setdefault((o["description"], market["key"]), []).append(o["point"])
         for (name, market), points in lines.items():
             games = next((logs[(odds.key(name), t)] for t in teams if (odds.key(name), t) in logs), None)
-            if games is None or len(games) < 6:
+            if games is None:
+                continue
+            info = health.check(games, nfl.season_now())
+            games = info["healthy"].tail(10)
+            if info["status"] in ("Out", "Doubtful") or len(games) < 6:
                 continue
             line = sorted(points)[len(points) // 2]
             column, label = PROPS[market]
             over, under = int((games[column] > line).sum()), int((games[column] < line).sum())
             side, hits = ("Over", over) if over >= under else ("Under", under)
             chance = (hits + 1) / (len(games) + 2)  # keeps small samples away from 100%
+            chance = health.adjust(chance, info["status"])
             if chance >= 0.65:
                 out.append((chance, f"{name}: {side} {line:g} {label}",
-                            f"{e['away_team']} at {e['home_team']} · hit in {hits} of last {len(games)}"))
+                            f"{e['away_team']} at {e['home_team']} · hit in {hits} of last {len(games)} healthy games · "
+                            f"missed {info['missed']} this season"
+                            + (" · QUESTIONABLE" if info["status"] == "Questionable" else "")))
     return sorted(out, reverse=True)[:10]
 
 
@@ -147,7 +155,7 @@ def props_section():
             return st.caption("No prop reaches 65%, or lines aren't posted yet.")
         for chance, title, detail in picks:
             card(title, chance, detail)
-        st.caption("Based on recent games only. Prices, injuries and matchups are not included.")
+        st.caption("Based on recent games only. Out and Doubtful players are removed. Prices and matchups are not included.")
     except Exception as error:
         st.caption(f"Couldn't load player props: {error}")
 
@@ -174,3 +182,4 @@ def render(ufc_picks):
                             f"{p['chance']:.0%}</span><br><span style='color:#9aa4af'>{p['game']} · "
                             f"{p['source']}</span></div>", unsafe_allow_html=True)
     props_section()
+

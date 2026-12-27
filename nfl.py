@@ -3,6 +3,7 @@ import pandas as pd
 import streamlit as st
 
 import bets
+import health
 
 BASE = "https://github.com/nflverse/nflverse-data/releases/download/"
 STATS = {"passing_yards": "Pass yds", "passing_tds": "Pass TD",
@@ -22,7 +23,11 @@ def badge(verdict):
 
 def explain(rows, player, game, team, opponent, position, scoring, allowed, verdict):
     season = season_now()
-    played = player[(player["season"] == season) & (player["season_type"] == "REG")]
+    info = health.check(player, season)
+    if info["status"] in ("Out", "Doubtful"):
+        return st.info(f"No projection: listed {info['status']}.")
+    healthy = info["healthy"]
+    played = healthy[(healthy["season"] == season) & (healthy["season_type"] == "REG")]
     if played.empty:
         return st.info("No regular season games this season, so no projection.")
     average = played[scoring].mean()
@@ -31,6 +36,8 @@ def explain(rows, player, game, team, opponent, position, scoring, allowed, verd
     # half weight on the opponent, because defense numbers are noisy
     defense = 1 + 0.5 * (allowed[opponent] / allowed.mean() - 1)
     projection = base * defense
+    if info["status"] == "Questionable":
+        projection *= 0.85  # allowance for possibly limited snaps
 
     spread, total = game["spread_line"], game["total_line"]
     implied = None
@@ -150,3 +157,4 @@ def render(pid=None, tab="t"):
     st.dataframe(table.round(1))
     matchup(data, games, player, scoring)
     bets.nfl_bets(player, season_now(), tab)
+

@@ -7,6 +7,7 @@ from datetime import timedelta
 
 import pandas as pd
 import streamlit as st
+from PIL import Image, ImageDraw
 import bets
 import lays
 import locks
@@ -162,7 +163,19 @@ def show_fight(a, b, tab="u"):
         st.dataframe(pd.DataFrame(history().get(name, [])), hide_index=True)
 
 
-st.set_page_config(page_title="The Prediction Lab", page_icon="📊", layout="wide")
+def lock_icon():  # green padlock drawn in code, so no image file is needed
+    image = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    draw.arc((17, 5, 47, 41), 180, 360, fill="#28d391", width=7)
+    draw.rectangle((17, 22, 23, 32), fill="#28d391")
+    draw.rectangle((41, 22, 47, 32), fill="#28d391")
+    draw.rounded_rectangle((10, 29, 54, 60), radius=7, fill="#28d391")
+    draw.ellipse((28, 37, 36, 45), fill="#0b0d10")
+    draw.rectangle((30, 43, 34, 52), fill="#0b0d10")
+    return image
+
+
+st.set_page_config(page_title="The Prediction Lab", page_icon=lock_icon(), layout="wide")
 bets.theme()
 brand, search_box = st.columns([1, 2], vertical_alignment="center")
 brand.markdown("<div class='brand'>The Prediction Lab</div>", unsafe_allow_html=True)
@@ -176,6 +189,26 @@ except Exception:
 found = search_box.selectbox("Search", [f"{n} · UFC" for n in sorted(state)] + sorted(people),
                              index=None, placeholder="Search fighters and NFL players",
                              label_visibility="collapsed")
+def ufc_fights():  # upcoming fights for Safe Lays
+    now, out = pd.Timestamp.now(tz="UTC"), []
+    for event in schedule():
+        if not now < pd.Timestamp(event["date"]) < now + timedelta(days=45):
+            continue
+        for fight in event["competitions"]:
+            a, b = (lookup.get(key(c["athlete"]["displayName"])) for c in fight["competitors"])
+            if not (a and b) or min(state[a]["fights"], state[b]["fights"]) < 3:
+                continue
+            x = ufc.diff(ufc.snapshot(a, state[a], bio, pd.Timestamp.today()),
+                         ufc.snapshot(b, state[b], bio, pd.Timestamp.today()))
+            try:
+                market = (odds.fight_odds(a, b) or [None])[0] if odds.api_key() else None
+            except Exception:
+                market = None
+            out.append(dict(a=a, b=b, market=market, label=f"{event['name']}: {a} vs. {b}",
+                            p=model.predict_proba([x])[0, 1]))
+    return out
+
+
 def ufc_picks():
     now, out = pd.Timestamp.now(tz="UTC"), []
     for event in schedule():
@@ -198,9 +231,9 @@ def ufc_picks():
     return out
 
 
-best, upcoming, compare, fighters, players, hoops, courts, parlays = st.tabs(
-    ["Locks of the Week", "Upcoming fights", "Compare any two", "Fighter stats",
-     "NFL players", "NBA", "Tennis", "Safe Lays"])
+best, parlays, upcoming, compare, fighters, players, hoops, courts = st.tabs(
+    ["Locks of the Week", "Safe Lays", "Upcoming fights", "Compare any two", "Fighter stats",
+     "NFL players", "NBA", "Tennis"])
 with best:
     locks.render(ufc_picks)
 
@@ -274,6 +307,6 @@ with courts:
 
 with parlays:
     try:
-        lays.render()
+        lays.render(ufc_fights)
     except Exception as error:
         st.error(f"Couldn't build lays: {error}")

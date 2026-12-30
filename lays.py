@@ -202,9 +202,13 @@ def premade():
     return available
 
 
-def render():
+def render(ufc_fights):
     st.subheader("Safe Lays")
     st.caption("Every pick must hit, so each one you add lowers your chance. No lay is safe.")
+    sport = st.radio("Sport", ["NFL", "NBA", "UFC", "Tennis"], horizontal=True, key="laysport")
+    if sport != "NFL":
+        import sportlays  # imported here because sportlays also uses this file
+        return sportlays.render(sport, ufc_fights)
     ready, own = st.tabs(["Pre-made", "Build your own"])
     posted = []
     with ready:
@@ -214,3 +218,4 @@ def render():
             st.info(f"Sportsbook lines are unavailable: {error}")
     with own:
         builder(posted)
+

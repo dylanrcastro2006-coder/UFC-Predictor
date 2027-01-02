@@ -2,6 +2,7 @@
 Match data: TennisMyLife (free for personal, non-commercial use only).
 Upcoming matches and prices: the-odds-api.com."""
 import io
+import urllib.error
 import urllib.request
 from statistics import median
 
@@ -20,10 +21,16 @@ def players(tour):
     for y in range(year - 3, year + 1):
         req = urllib.request.Request(DATA.format(f"{y}{suffix}.csv"),
                                      headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=30) as r:
-            frames.append(pd.read_csv(io.BytesIO(r.read()), usecols=[
-                "tourney_date", "match_num", "winner_name", "winner_age",
-                "loser_name", "loser_age"]))
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                frames.append(pd.read_csv(io.BytesIO(r.read()), usecols=[
+                    "tourney_date", "match_num", "winner_name", "winner_age",
+                    "loser_name", "loser_age"]))
+        except urllib.error.HTTPError as error:
+            if error.code != 404:  # a new season's file may not exist yet
+                raise
+    if not frames:
+        raise ValueError("no tennis results files found")
     book = {}
     data = pd.concat(frames).sort_values(["tourney_date", "match_num"])
     for m in data.itertuples():

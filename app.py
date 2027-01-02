@@ -186,8 +186,15 @@ try:
     people = {f"{r.player_display_name} · NFL {r.position} {r.team}": r.player_id for r in data.itertuples()}
 except Exception:
     people = {}
-found = search_box.selectbox("Search", [f"{n} · UFC" for n in sorted(state)] + sorted(people),
-                             index=None, placeholder="Search fighters and NFL players",
+netters = {}
+for tour in ("atp", "wta"):
+    try:
+        netters.update({f"{p['name']} · Tennis {tour.upper()}": (tour, k)
+                        for k, p in tennis.players(tour).items()})
+    except Exception:
+        pass
+found = search_box.selectbox("Search", [f"{n} · UFC" for n in sorted(state)] + sorted(people) + sorted(netters),
+                             index=None, placeholder="Search fighters, NFL and tennis players",
                              label_visibility="collapsed")
 def ufc_fights():  # upcoming fights for Safe Lays
     now, out = pd.Timestamp.now(tz="UTC"), []
@@ -239,7 +246,9 @@ with best:
 
 if found:
     with st.container(border=True):
-        if found in people:
+        if found in netters:
+            tennis.profile(*netters[found])
+        elif found in people:
             nfl.render(people[found], "s")
         else:
             st.table(pd.DataFrame({found[:-6]: profile(found[:-6])}))
